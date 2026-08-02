@@ -6,16 +6,16 @@ Dynamic Ping Pong is a React + Vite arcade game where you play against an AI opp
 
 - Player vs AI gameplay
 - Easy, normal, and hard difficulty modes
-- Mouse and keyboard controls
+- Mouse, touch, and keyboard controls
+- Responsive layout that scales down to mobile screens
 - Countdown start and game-over modal
 - Ball trail, glow, and particle effects
 - Sound effects for countdown, hits, win, and lose states
 
 ## Controls
 
-- Move paddle with the mouse
-- Or use `Arrow Up` / `Arrow Down`
-- Or use `W` / `S`
+- Move paddle with the mouse, or drag/tap on the game area on touch devices
+- Or use `Arrow Up` / `Arrow Down` / `W` / `S`
 - Pause, reset, or start a new game from the control panel
 
 ## Getting Started

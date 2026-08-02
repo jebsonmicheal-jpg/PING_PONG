@@ -102,34 +102,84 @@ export function checkPaddleCollision(ball, paddle) {
  * @param {Object} paddle - Paddle object
  * @param {boolean} isRightPaddle - True if ball hit right paddle, false for left
  * @param {number} maxSpeed - Maximum ball speed
+ * @param {number} paddleVy - Paddle's vertical velocity at the moment of impact (px/ms).
+ *   A paddle moving while it strikes the ball imparts spin, like a real racket swing.
  */
-export function handlePaddleCollision(ball, paddle, isRightPaddle, maxSpeed = 14) {
+export function handlePaddleCollision(ball, paddle, isRightPaddle, maxSpeed = 14, paddleVy = 0) {
   // Calculate relative position on paddle (0 to 1, where 0.5 is center)
   const relativeIntersectY = (paddle.y + paddle.height / 2 - ball.y) / (paddle.height / 2);
-  
+
   // Clamp relativeIntersectY to [-1, 1]
   const clampedRelativeY = Math.max(-1, Math.min(1, relativeIntersectY));
-  
+
   // Calculate bounce angle (in radians)
   // Max bounce angle is about 60 degrees (1.047 radians)
   const maxBounceAngle = Math.PI / 3;
   const bounceAngle = clampedRelativeY * maxBounceAngle;
-  
+
   // Determine direction based on which paddle was hit
   const direction = isRightPaddle ? -1 : 1;
-  
+
   // Calculate new velocity based on bounce angle
   const speed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
   const newSpeed = Math.min(speed * 1.05, maxSpeed); // Slight speed increase on hit, capped at max
-  
-  ball.vx = direction * newSpeed * Math.cos(bounceAngle);
-  ball.vy = -newSpeed * Math.sin(bounceAngle);
-  
+
+  let vx = direction * newSpeed * Math.cos(bounceAngle);
+  let vy = -newSpeed * Math.sin(bounceAngle);
+
+  // Spin: a paddle moving up/down as it makes contact adds extra vertical
+  // velocity and leaves the ball spinning, which curves its path afterward
+  // (see applySpinCurve). Clamp the input so an instantaneous mouse jump
+  // can't impart absurd amounts of spin.
+  const clampedPaddleVy = Math.max(-1.2, Math.min(1.2, paddleVy));
+  vy += clampedPaddleVy * 3.5;
+
+  // Re-normalize so the added spin curves the shot without letting total
+  // speed run away past what the game's speed cap intends.
+  const finalSpeed = Math.sqrt(vx * vx + vy * vy);
+  const maxAllowed = maxSpeed * 1.25;
+  if (finalSpeed > maxAllowed) {
+    const scale = maxAllowed / finalSpeed;
+    vx *= scale;
+    vy *= scale;
+  }
+
+  ball.vx = vx;
+  ball.vy = vy;
+  ball.spin = clampedPaddleVy * 0.6;
+  ball.lastHitter = isRightPaddle ? 'ai' : 'player';
+
   // Prevent ball from getting stuck in paddle
   if (isRightPaddle) {
     ball.x = paddle.x - ball.radius;
   } else {
     ball.x = paddle.x + paddle.width + ball.radius;
+  }
+}
+
+/**
+ * Applies a decaying curve to the ball's trajectory based on spin left over
+ * from the last paddle hit (topspin/backspin-style curve), then re-clamps
+ * speed so the curve can't push the ball past the intended speed cap.
+ * @param {Object} ball - Ball object (expects a `spin` property)
+ * @param {number} normalizedDelta - Frame delta normalized to ~60fps (deltaTime / 16.67)
+ * @param {number} maxSpeed - Maximum ball speed
+ */
+export function applySpinCurve(ball, normalizedDelta, maxSpeed = 14) {
+  if (!ball.spin) return;
+
+  ball.vy += ball.spin * normalizedDelta * 0.4;
+  ball.spin *= 0.95;
+  if (Math.abs(ball.spin) < 0.02) {
+    ball.spin = 0;
+  }
+
+  const speed = Math.sqrt(ball.vx * ball.vx + ball.vy * ball.vy);
+  const maxAllowed = maxSpeed * 1.25;
+  if (speed > maxAllowed) {
+    const scale = maxAllowed / speed;
+    ball.vx *= scale;
+    ball.vy *= scale;
   }
 }
 
@@ -151,26 +201,44 @@ export function checkScore(ball, canvasWidth, ballRadius) {
 }
 
 /**
- * Resets ball to center with random initial velocity
+ * Resets ball to center with initial velocity
  * @param {Object} ball - Ball object
  * @param {number} canvasWidth - Width of the canvas
  * @param {number} canvasHeight - Height of the canvas
  * @param {number} initialSpeed - Initial ball speed
+ * @param {'left'|'right'|null} serveDirection - Which side to serve toward.
+ *   Mirrors real table tennis: the point's receiver gets served to, rather
+ *   than a pure coin flip. Pass null for a random direction (e.g. match start).
  */
-export function resetBall(ball, canvasWidth, canvasHeight, initialSpeed = 6) {
+export function resetBall(ball, canvasWidth, canvasHeight, initialSpeed = 6, serveDirection = null) {
   ball.x = canvasWidth / 2;
   ball.y = canvasHeight / 2;
-  
-  // Reset speed multiplier when ball resets
+
+  // Reset speed multiplier and any leftover spin when the ball resets
   ball.speedMultiplier = 1.0;
-  
-  // Random direction (left or right)
-  const direction = Math.random() > 0.5 ? 1 : -1;
-  
+  ball.spin = 0;
+
+  const direction =
+    serveDirection === 'left' ? -1 : serveDirection === 'right' ? 1 : Math.random() > 0.5 ? 1 : -1;
+
   // Random angle (between -0.5 and 0.5 radians for more horizontal movement)
   const angle = (Math.random() - 0.5) * 0.8;
-  
+
   ball.vx = direction * initialSpeed * Math.cos(angle);
   ball.vy = initialSpeed * Math.sin(angle);
+  ball.lastHitter = null;
+}
+
+/**
+ * Checks if the ball collides with a powerup
+ * @param {Object} ball - Ball object
+ * @param {Object} powerup - Powerup object with x, y, radius
+ * @returns {boolean} - True if collision occurred
+ */
+export function checkPowerupCollision(ball, powerup) {
+  const dx = ball.x - powerup.x;
+  const dy = ball.y - powerup.y;
+  const distance = Math.sqrt(dx * dx + dy * dy);
+  return distance < ball.radius + powerup.radius;
 }
 

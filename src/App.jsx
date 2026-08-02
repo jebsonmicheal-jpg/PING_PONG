@@ -1,9 +1,8 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import PingPongGame from './components/PingPongGame';
 import GameInfo from './components/GameInfo';
 import { playCountdown, playGo, playWin, playLose } from './utils/sounds';
-
-const WINNING_SCORE = 10;
+import { checkGameOver, isDeuce, isMatchPoint } from './utils/scoring';
 
 function App() {
   const [playerScore, setPlayerScore] = useState(0);
@@ -13,30 +12,52 @@ function App() {
   const [winner, setWinner] = useState(null);
   const [gameStarted, setGameStarted] = useState(false);
   const [countdown, setCountdown] = useState(null);
-  const [difficulty, setDifficulty] = useState('normal');
+  const [difficulty, setDifficulty] = useState(() => localStorage.getItem('pingPongDifficulty') || 'normal');
+  const [winStreak, setWinStreak] = useState(() => parseInt(localStorage.getItem('pingPongWinStreak') || '0'));
+  const [pointAnnouncement, setPointAnnouncement] = useState(null);
   const gameContainerRef = useRef(null);
 
-  const handleScoreChange = (scorer) => {
+  const deuce = isDeuce(playerScore, aiScore);
+  const playerMatchPoint = !deuce && isMatchPoint(playerScore, aiScore);
+  const aiMatchPoint = !deuce && isMatchPoint(aiScore, playerScore);
+
+  // Depends on playerScore/aiScore (needed for the win check), which are
+  // already in PingPongGame's game-loop effect deps, so this doesn't cause
+  // any extra effect churn beyond what those score changes already trigger.
+  const handleScoreChange = useCallback((scorer) => {
     if (scorer === 'player') {
-      setPlayerScore((prev) => {
-        const newScore = prev + 1;
-        if (newScore >= WINNING_SCORE) {
-          setGameOver(true);
-          setWinner('player');
-        }
-        return newScore;
-      });
+      const newScore = playerScore + 1;
+      setPlayerScore(newScore);
+      setPointAnnouncement({ scorer: 'player', playerScore: newScore, aiScore });
+      if (checkGameOver(newScore, aiScore)) {
+        setGameOver(true);
+        setWinner('player');
+        setWinStreak(prev => {
+          const next = prev + 1;
+          localStorage.setItem('pingPongWinStreak', next);
+          return next;
+        });
+      }
     } else {
-      setAiScore((prev) => {
-        const newScore = prev + 1;
-        if (newScore >= WINNING_SCORE) {
-          setGameOver(true);
-          setWinner('ai');
-        }
-        return newScore;
-      });
+      const newScore = aiScore + 1;
+      setAiScore(newScore);
+      setPointAnnouncement({ scorer: 'ai', playerScore, aiScore: newScore });
+      if (checkGameOver(newScore, playerScore)) {
+        setGameOver(true);
+        setWinner('ai');
+        setWinStreak(0);
+        localStorage.setItem('pingPongWinStreak', '0');
+      }
     }
-  };
+  }, [playerScore, aiScore]);
+
+  // Briefly show the score on screen and hold play while it's up, then let
+  // the game resume for the next serve.
+  useEffect(() => {
+    if (!pointAnnouncement) return;
+    const timer = setTimeout(() => setPointAnnouncement(null), 1200);
+    return () => clearTimeout(timer);
+  }, [pointAnnouncement]);
 
   const handlePauseToggle = () => {
     setIsPaused((prev) => !prev);
@@ -103,10 +124,6 @@ function App() {
     setCountdown(3);
   };
 
-  const handleGameOver = () => {
-    // This can be used for additional game over logic if needed
-  };
-
   // Play win/lose sound when game ends
   useEffect(() => {
     if (gameOver && winner) {
@@ -141,16 +158,31 @@ function App() {
         onReset={handleReset}
         onNewGame={handleNewGame}
         difficulty={difficulty}
-        onDifficultyChange={setDifficulty}
+        onDifficultyChange={(diff) => {
+          setDifficulty(diff);
+          localStorage.setItem('pingPongDifficulty', diff);
+        }}
         gameStarted={gameStarted}
+        deuce={gameStarted && deuce}
+        playerMatchPoint={gameStarted && playerMatchPoint}
+        aiMatchPoint={gameStarted && aiMatchPoint}
+        winStreak={winStreak}
       />
 
       {gameOver && (
         <div className="game-over-modal">
-          <div className="modal-content">
-            <h2>Game Over!</h2>
-            <p className="winner-text">
-              {winner === 'player' ? '🎉 You Win!' : '🤖 AI Wins!'}
+          <div className={`modal-content ${winner === 'player' ? 'modal-win' : 'modal-lose'}`}>
+            {winner === 'player' && (
+              <div className="confetti" aria-hidden="true">
+                {Array.from({ length: 24 }).map((_, i) => (
+                  <span key={i} className="confetti-piece" style={{ '--i': i }} />
+                ))}
+              </div>
+            )}
+            <div className="winner-badge">{winner === 'player' ? '🏆' : '🤖'}</div>
+            <h2>{winner === 'player' ? 'You Win!' : 'AI Wins!'}</h2>
+            <p className="final-score">
+              {playerScore} - {aiScore}
             </p>
             <div className="modal-buttons">
               <button className="game-button" onClick={handleCloseModal}>
@@ -170,10 +202,35 @@ function App() {
             <div className="countdown-text">{countdown}</div>
           </div>
         )}
+        {pointAnnouncement && !gameOver && (
+          <div className="point-overlay">
+            <div className={`point-card point-card-${pointAnnouncement.scorer}`}>
+              <div className="point-card-label">
+                {pointAnnouncement.scorer === 'player' ? 'Point — You' : 'Point — AI'}
+              </div>
+              <div className="point-card-score">
+                <span
+                  className={`point-score point-score-player ${
+                    pointAnnouncement.scorer === 'player' ? 'point-score-scored' : ''
+                  }`}
+                >
+                  {pointAnnouncement.playerScore}
+                </span>
+                <span className="point-score-divider">|</span>
+                <span
+                  className={`point-score point-score-ai ${
+                    pointAnnouncement.scorer === 'ai' ? 'point-score-scored' : ''
+                  }`}
+                >
+                  {pointAnnouncement.aiScore}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
         <PingPongGame
           onScoreChange={handleScoreChange}
-          isPaused={isPaused || gameOver || !gameStarted}
-          onGameOver={handleGameOver}
+          isPaused={isPaused || gameOver || !gameStarted || !!pointAnnouncement}
           playerScore={playerScore}
           aiScore={aiScore}
           gameStarted={gameStarted}
